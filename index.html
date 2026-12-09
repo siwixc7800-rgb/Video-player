@@ -27,15 +27,13 @@
   }
   #video.llenar{object-fit:fill}
 
-  /* Contenedor para los iframes de YouTube y Drive */
+  /* Contenedor para iframes externos */
   #iframe-container {
     position: absolute; inset: 0; display: none; z-index: 8; background: #000;
   }
   #iframe-container iframe {
-    width: 100%; height: 100%; border: 0; pointer-events: none; /* Desactiva los clics en el iframe de YouTube para que no molesten */
+    width: 100%; height: 100%; border: 0;
   }
-  /* Permitir clics si es Drive (para que puedan usar los controles de Drive) */
-  #iframe-container.drive iframe { pointer-events: auto; }
 
   video::cue{
     background:rgba(0,0,0,.75);
@@ -198,7 +196,7 @@
 
     <video id="video" playsinline preload="metadata" crossorigin="anonymous"></video>
     
-    <!-- Contenedor para YouTube y Drive -->
+    <!-- Contenedor para iframes externos (YouTube, Drive, Archive) -->
     <div id="iframe-container"></div>
 
     <div id="titulo"></div>
@@ -324,7 +322,6 @@
   </div>
 </div>
 
-<script src="https://www.youtube.com/iframe_api"></script>
 <script>
 (() => {
   "use strict";
@@ -388,11 +385,6 @@
   let tiempoActual = 0, duracion = 0;
   let arrastrando = false;
   let subsCargados = [];
-
-  // Variables para YouTube
-  let ytPlayer = null;
-  let ytInterval = null;
-  let esYT = false;
 
   const fmt = (s) => {
     if (!isFinite(s) || s < 0) s = 0;
@@ -514,10 +506,9 @@
     velocidades.forEach(v => {
       const b = document.createElement("button");
       b.textContent = v === 1 ? "Normal (1x)" : `${v}x`;
-      if (!esYT && Math.abs(video.playbackRate - v) < 0.01) b.classList.add("sel");
+      if (Math.abs(video.playbackRate - v) < 0.01) b.classList.add("sel");
       b.onclick = () => {
-        if (esYT && ytPlayer) ytPlayer.setPlaybackRate(v);
-        else video.playbackRate = v;
+        video.playbackRate = v;
         construirMenuVelocidad();
         cerrarMenus();
         guardarMemoria();
@@ -528,10 +519,6 @@
 
   const construirMenuAudio = () => {
     menuAudio.innerHTML = "";
-    if (esYT) {
-      menuAudio.innerHTML = '<div class="etiqueta">YouTube no permite cambiar de pista</div>';
-      return;
-    }
     const tracks = video.audioTracks;
     if (tracks && tracks.length > 0) {
       for (let i = 0; i < tracks.length; i++) {
@@ -676,7 +663,7 @@
     cerrarMenus();
   };
 
-  // ===== DETECCIÓN DE DRIVE / TERABOX / YOUTUBE / ARCHIVE =====
+  // ===== DETECCIÓN DE SERVICIOS =====
   const esDrive = (url) => /drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/.test(url);
   const extraerDriveId = (url) => {
     const m = url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
@@ -694,106 +681,20 @@
     return m ? m[1] : null;
   };
 
-  const detenerYouTube = () => {
-    if (ytInterval) clearInterval(ytInterval);
-    if (ytPlayer) {
-      try { ytPlayer.destroy(); } catch(e){}
-      ytPlayer = null;
-    }
-    esYT = false;
-  };
-
   const restaurarVideoNormal = () => {
     video.style.display = "";
     document.getElementById("controles").style.display = "";
     iframeContainer.style.display = "none";
-    iframeContainer.classList.remove("drive");
     iframeContainer.innerHTML = "";
-    detenerYouTube();
   };
 
-  // ==== CARGA YOUTUBE CON API ====
-  const cargarYouTube = (url, tituloTexto) => {
-    restaurarVideoNormal();
-    const id = extraerYouTubeId(url);
-    if (!id) { mostrarError("No se pudo extraer el ID de YouTube", ""); return; }
-
-    esYT = true;
-    video.style.display = "none";
-    iframeContainer.style.display = "block";
-    iframeContainer.innerHTML = `<div id="yt-player-div"></div>`;
-    document.getElementById("yt-player-div").style.width = "100%";
-    document.getElementById("yt-player-div").style.height = "100%";
-
-    player.classList.remove("idle");
-    titulo.textContent = tituloTexto || "YouTube";
-    buffering.classList.remove("visible");
-    ultimaFuente = { src: url, nombre: titulo.textContent, tipo: "youtube" };
-
-    // Limpiar controles nativos que no aplican a YT
-    calidades = []; construirMenuCalidad();
-
-    const initYT = () => {
-      ytPlayer = new YT.Player('yt-player-div', {
-        videoId: id,
-        playerVars: {
-          autoplay: 1,
-          controls: 0, // Oculta controles de YouTube
-          rel: 0,
-          showinfo: 0,
-          disablekb: 1,
-          modestbranding: 1,
-          iv_load_policy: 3
-        },
-        events: {
-          'onReady': (event) => {
-            event.target.playVideo();
-            duracion = event.target.getDuration();
-            actualizarProgreso();
-            // Sincronizar barra de progreso cada 500ms
-            ytInterval = setInterval(() => {
-              if (ytPlayer && typeof ytPlayer.getCurrentTime === 'function') {
-                const t = ytPlayer.getCurrentTime();
-                tiempoActual = t;
-                if (duracion === 0) duracion = ytPlayer.getDuration();
-                const p = (t / duracion) * 100;
-                progresoFill.style.width = p + "%";
-                progresoThumb.style.left = p + "%";
-                tiempo.textContent = `${fmt(t)} / ${fmt(duracion)}`;
-              }
-            }, 500);
-          },
-          'onStateChange': (event) => {
-            if (event.data === 1) { // Playing
-              btnPlay.innerHTML = iconoPausa;
-              buffering.classList.remove("visible");
-            } else if (event.data === 2) { // Paused
-              btnPlay.innerHTML = iconoPlay;
-            } else if (event.data === 3) { // Buffering
-              buffering.classList.add("visible");
-            } else if (event.data === 0) { // Ended
-              btnPlay.innerHTML = iconoPlay;
-            }
-          }
-        }
-      });
-    };
-
-    if (window.YT && window.YT.Player) {
-      initYT();
-    } else {
-      window.onYouTubeIframeAPIReady = initYT;
-    }
-  };
-
-  // ==== CARGA DRIVE ====
   const cargarDrive = (url, tituloTexto) => {
     restaurarVideoNormal();
     const id = extraerDriveId(url);
     if (!id) { mostrarError("No se pudo extraer el ID de Drive", ""); return; }
     video.style.display = "none";
+    document.getElementById("controles").style.display = "none";
     iframeContainer.style.display = "block";
-    iframeContainer.classList.add("drive");
     iframeContainer.innerHTML = `<iframe src="https://drive.google.com/file/d/${id}/preview" allow="autoplay; fullscreen"></iframe>`;
     player.classList.remove("idle");
     titulo.textContent = tituloTexto || "Google Drive";
@@ -802,55 +703,37 @@
     calidades = []; construirMenuCalidad();
   };
 
-  // ==== CARGA ARCHIVE.ORG MEJORADA ====
-  const cargarArchive = async (url, tituloTexto) => {
+  const cargarYouTube = (url, tituloTexto) => {
+    restaurarVideoNormal();
+    const id = extraerYouTubeId(url);
+    if (!id) { mostrarError("No se pudo extraer el ID de YouTube", ""); return; }
+    video.style.display = "none";
+    document.getElementById("controles").style.display = "none";
+    iframeContainer.style.display = "block";
+    iframeContainer.innerHTML = `<iframe src="https://www.youtube.com/embed/${id}?autoplay=1&rel=0" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>`;
+    player.classList.remove("idle");
+    titulo.textContent = tituloTexto || "YouTube";
+    buffering.classList.remove("visible");
+    ultimaFuente = { src: url, nombre: titulo.textContent, tipo: "youtube" };
+    calidades = []; construirMenuCalidad();
+  };
+
+  const cargarArchive = (url, tituloTexto) => {
     restaurarVideoNormal();
     const identifier = extraerArchiveId(url);
     if (!identifier) { mostrarError("No se pudo extraer el ID de Archive.org", ""); return; }
-
-    buffering.classList.add("visible");
+    video.style.display = "none";
+    document.getElementById("controles").style.display = "none";
+    iframeContainer.style.display = "block";
+    // Usamos el reproductor embed oficial de Archive.org
+    iframeContainer.innerHTML = `<iframe src="https://archive.org/embed/${identifier}" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
     player.classList.remove("idle");
     titulo.textContent = tituloTexto || "Archive.org";
-
-    try {
-      const resMeta = await fetch(`https://archive.org/metadata/${identifier}`);
-      if (!resMeta.ok) throw new Error("No se pudieron obtener los metadatos");
-      const meta = await resMeta.json();
-
-      if (!meta.files || !meta.files.length) {
-        throw new Error("Este item no contiene archivos reproducibles");
-      }
-
-      // Priorizar SIEMPRE archivos MP4 (que el navegador sí reproduce)
-      let candidatos = meta.files.filter(f => /\.(mp4|m4v|webm)$/i.test(f.name || ""));
-      
-      // Si no hay MP4, buscar otros formatos de video
-      if (!candidatos.length) {
-        candidatos = meta.files.filter(f => /\.(ogv|mkv)$/i.test(f.name || ""));
-      }
-      
-      if (!candidatos.length) throw new Error("No se encontró un archivo de video compatible");
-
-      // Elegir el más grande (mejor calidad)
-      candidatos.sort((a, b) => (parseInt(b.size) || 0) - (parseInt(a.size) || 0));
-      const elegido = candidatos[0];
-      
-      const src = `https://archive.org/download/${identifier}/${encodeURIComponent(elegido.name)}`;
-      ultimaFuente = { src, nombre: elegido.name || titulo.textContent, tipo: "archive" };
-      
-      // Cargar en el reproductor nativo (mantiene tus controles y filtros)
-      video.src = src;
-      video.addEventListener("loadedmetadata", () => {
-        buffering.classList.remove("visible");
-        video.play().catch(() => {});
-      }, { once: true });
-
-    } catch (e) {
-      mostrarError("Error al cargar Archive.org: " + e.message, "");
-    }
+    buffering.classList.remove("visible");
+    ultimaFuente = { src: url, nombre: titulo.textContent, tipo: "archive" };
+    calidades = []; construirMenuCalidad();
   };
 
-  // ==== CARGA TERABOX ====
   const cargarTeraBox = async (url, tituloTexto) => {
     restaurarVideoNormal();
     buffering.classList.add("visible");
@@ -878,7 +761,7 @@
     }
   };
 
-  // ==== CARGA GENERAL (MP4, HLS, etc) ====
+  // ===== CARGA DIRECTA (MP4, HLS) =====
   const limpiarHls = () => { if (hls) { hls.destroy(); hls = null; } };
 
   const cargarFuente = (src, opts = {}) => {
@@ -958,39 +841,20 @@
     else if (ultimaFuente.src) cargarFuente(ultimaFuente.src, { mantenerTiempo: video.currentTime, autoplay: true, titulo: ultimaFuente.nombre });
   };
 
-  // ==== CONTROLES CONECTADOS ====
   const iconoPlay = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
   const iconoPausa = '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>';
   const iconoVol = '<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.8-1-3.3-2.5-4v8c1.5-.7 2.5-2.2 2.5-4zM14 3.2v2.1c2.9.9 5 3.5 5 6.7s-2.1 5.8-5 6.7v2.1c4-1 7-4.6 7-8.8s-3-7.8-7-8.8z"/></svg>';
   const iconoMute = '<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.6 3l2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4-2.7-2.7z"/></svg>';
 
-  const actualizarBotonPlay = () => { if(!esYT) btnPlay.innerHTML = video.paused ? iconoPlay : iconoPausa; };
-  
-  btnPlay.onclick = () => {
-    if (esYT && ytPlayer) {
-      const state = ytPlayer.getPlayerState();
-      if (state === 1) ytPlayer.pauseVideo();
-      else ytPlayer.playVideo();
-    } else {
-      video.paused ? video.play().catch(()=>{}) : video.pause();
-    }
-  };
-
+  const actualizarBotonPlay = () => { btnPlay.innerHTML = video.paused ? iconoPlay : iconoPausa; };
+  btnPlay.onclick = () => { video.paused ? video.play().catch(()=>{}) : video.pause(); };
   video.addEventListener("play", actualizarBotonPlay);
   video.addEventListener("pause", actualizarBotonPlay);
 
-  btnAtras.onclick = () => {
-    if (esYT && ytPlayer) ytPlayer.seekTo(Math.max(0, ytPlayer.getCurrentTime() - 10), true);
-    else video.currentTime = Math.max(0, video.currentTime - 10);
-  };
-  
-  btnAdelante.onclick = () => {
-    if (esYT && ytPlayer) ytPlayer.seekTo(Math.min(duracion, ytPlayer.getCurrentTime() + 10), true);
-    else video.currentTime = Math.min(video.duration || 0, video.currentTime + 10);
-  };
+  btnAtras.onclick = () => { video.currentTime = Math.max(0, video.currentTime - 10); };
+  btnAdelante.onclick = () => { video.currentTime = Math.min(video.duration || 0, video.currentTime + 10); };
 
   const actualizarProgreso = () => {
-    if (esYT) return; // YouTube tiene su propio intervalo
     if (!duracion) return;
     const p = (video.currentTime / duracion) * 100;
     progresoFill.style.width = p + "%";
@@ -1005,15 +869,11 @@
   const setTiempoDesdeEvento = (clientX) => {
     const r = progresoBg.getBoundingClientRect();
     const p = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
-    if (esYT && ytPlayer) {
-      ytPlayer.seekTo(p * duracion, true);
-    } else {
-      video.currentTime = p * duracion;
-    }
+    video.currentTime = p * duracion;
   };
 
   progresoWrap.addEventListener("pointerdown", (e) => {
-    if (!duracion && !esYT) return;
+    if (!duracion) return;
     arrastrando = true;
     progresoWrap.setPointerCapture(e.pointerId);
     setTiempoDesdeEvento(e.clientX);
@@ -1037,44 +897,24 @@
   video.addEventListener("seeked", () => { if (video.readyState >= 2) buffering.classList.remove("visible"); });
 
   volumenSlider.oninput = () => {
-    if (esYT && ytPlayer) {
-      ytPlayer.setVolume(+volumenSlider.value * 100);
-      ytPlayer.unMute();
-    } else {
-      video.volume = +volumenSlider.value;
-      video.muted = video.volume === 0;
-    }
+    video.volume = +volumenSlider.value;
+    video.muted = video.volume === 0;
     actualizarBotonMute();
     guardarMemoria();
   };
-  
   const actualizarBotonMute = () => {
-    if (esYT && ytPlayer) {
-      btnMute.innerHTML = ytPlayer.isMuted() ? iconoMute : iconoVol;
-      btnMute.classList.toggle("activo", ytPlayer.isMuted());
-    } else {
-      btnMute.innerHTML = (video.muted || video.volume === 0) ? iconoMute : iconoVol;
-      btnMute.classList.toggle("activo", video.muted || video.volume === 0);
-    }
+    btnMute.innerHTML = (video.muted || video.volume === 0) ? iconoMute : iconoVol;
+    btnMute.classList.toggle("activo", video.muted || video.volume === 0);
   };
-  
   btnMute.onclick = () => {
-    if (esYT && ytPlayer) {
-      if (ytPlayer.isMuted()) ytPlayer.unMute();
-      else ytPlayer.mute();
-    } else {
-      video.muted = !video.muted;
-      if (!video.muted && video.volume === 0) { video.volume = 1; volumenSlider.value = 1; }
-    }
+    video.muted = !video.muted;
+    if (!video.muted && video.volume === 0) { video.volume = 1; volumenSlider.value = 1; }
     actualizarBotonMute();
     guardarMemoria();
   };
-
   video.addEventListener("volumechange", () => {
-    if(!esYT) {
-      volumenSlider.value = video.muted ? 0 : video.volume;
-      actualizarBotonMute();
-    }
+    volumenSlider.value = video.muted ? 0 : video.volume;
+    actualizarBotonMute();
   });
 
   let lleno = false;
@@ -1086,18 +926,12 @@
   btnLlenar.onclick = toggleLlenar;
 
   btnLoop.onclick = () => {
-    if(esYT && ytPlayer) {
-      if(ytPlayer.getLoop) ytPlayer.setLoop(!ytPlayer.getLoop());
-      btnLoop.classList.toggle("activo");
-    } else {
-      video.loop = !video.loop;
-      btnLoop.classList.toggle("activo", video.loop);
-      guardarMemoria();
-    }
+    video.loop = !video.loop;
+    btnLoop.classList.toggle("activo", video.loop);
+    guardarMemoria();
   };
 
   btnCaptura.onclick = () => {
-    if (esYT) return alert("No se puede capturar pantalla en videos de YouTube.");
     if (!video.videoWidth || !video.videoHeight) return;
     try {
       const c = document.createElement("canvas");
@@ -1120,7 +954,6 @@
   };
 
   btnPip.onclick = async () => {
-    if (esYT) return alert("Picture-in-Picture nativo no está disponible aquí.");
     try {
       if (document.pictureInPictureElement) await document.exitPictureInPicture();
       else if (document.pictureInPictureEnabled) await video.requestPictureInPicture();
@@ -1143,7 +976,7 @@
     controlesEl.style.opacity = "1";
     clearTimeout(ocultarTimeout);
     ocultarTimeout = setTimeout(() => {
-      if ((!esYT && !video.paused) || (esYT && ytPlayer && ytPlayer.getPlayerState() === 1)) {
+      if (!video.paused) {
         controlesEl.style.opacity = "0";
         player.style.cursor = "none";
       }
@@ -1169,35 +1002,18 @@
     if (tag === "input" || tag === "textarea" || e.target.isContentEditable) return;
 
     switch (e.code) {
-      case "Space": 
-        e.preventDefault(); 
-        if (esYT && ytPlayer) {
-          if(ytPlayer.getPlayerState() === 1) ytPlayer.pauseVideo(); else ytPlayer.playVideo();
-        } else {
-          video.paused ? video.play().catch(()=>{}) : video.pause(); 
-        }
-        break;
-      case "ArrowLeft": 
-        e.preventDefault(); 
-        if(esYT && ytPlayer) ytPlayer.seekTo(Math.max(0, ytPlayer.getCurrentTime() - 10), true);
-        else video.currentTime = Math.max(0, video.currentTime - 10); 
-        break;
-      case "ArrowRight": 
-        e.preventDefault(); 
-        if(esYT && ytPlayer) ytPlayer.seekTo(Math.min(duracion, ytPlayer.getCurrentTime() + 10), true);
-        else video.currentTime = Math.min(video.duration || 0, video.currentTime + 10); 
-        break;
+      case "Space": e.preventDefault(); video.paused ? video.play().catch(()=>{}) : video.pause(); break;
+      case "ArrowLeft": e.preventDefault(); video.currentTime = Math.max(0, video.currentTime - 10); break;
+      case "ArrowRight": e.preventDefault(); video.currentTime = Math.min(video.duration || 0, video.currentTime + 10); break;
       case "ArrowUp":
         e.preventDefault();
-        if(esYT && ytPlayer) ytPlayer.setVolume(Math.min(100, ytPlayer.getVolume() + 10));
-        else video.volume = Math.min(1, video.volume + 0.1);
+        video.volume = Math.min(1, video.volume + 0.1);
         volumenLateral.classList.add("mostrar");
         setTimeout(() => volumenLateral.classList.remove("mostrar"), 1200);
         break;
       case "ArrowDown":
         e.preventDefault();
-        if(esYT && ytPlayer) ytPlayer.setVolume(Math.max(0, ytPlayer.getVolume() - 10));
-        else video.volume = Math.max(0, video.volume - 0.1);
+        video.volume = Math.max(0, video.volume - 0.1);
         volumenLateral.classList.add("mostrar");
         setTimeout(() => volumenLateral.classList.remove("mostrar"), 1200);
         break;
