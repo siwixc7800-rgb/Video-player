@@ -27,7 +27,6 @@
   }
   #video.llenar{object-fit:fill}
 
-  /* Contenedor para iframes externos */
   #iframe-container {
     position: absolute; inset: 0; display: none; z-index: 8; background: #000;
   }
@@ -36,11 +35,8 @@
   }
 
   video::cue{
-    background:rgba(0,0,0,.75);
-    color:#fff;
-    font-size:1.05em;
-    line-height:1.35;
-    text-shadow:0 1px 2px #000;
+    background:rgba(0,0,0,.75); color:#fff; font-size:1.05em;
+    line-height:1.35; text-shadow:0 1px 2px #000;
   }
 
   #titulo{
@@ -49,6 +45,11 @@
     font-size:15px;font-weight:600;letter-spacing:.2px;
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
     pointer-events:none;z-index:5;
+  }
+  #descripcion-corta {
+    position: absolute; top: 45px; left: 18px; right: 18px;
+    font-size: 12px; color: #ccc; z-index: 5; pointer-events: none;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
 
   #idle-overlay{
@@ -99,6 +100,17 @@
   }
   #buffering.visible{display:block}
   @keyframes spin{to{transform:translate(-50%,-50%) rotate(360deg)}}
+
+  /* Botón flotante de Skip */
+  #skip-overlay-btn {
+    position: absolute; bottom: 100px; right: 30px;
+    background: rgba(0,0,0,.8); border: 1px solid rgba(255,255,255,.3);
+    color: #fff; padding: 12px 24px; border-radius: 8px;
+    font-size: 14px; font-weight: 700; cursor: pointer;
+    display: none; z-index: 12; box-shadow: var(--sombra);
+    transition: background .2s, transform .2s;
+  }
+  #skip-overlay-btn:hover { background: var(--rojo); transform: scale(1.05); }
 
   #controles{
     position:absolute;left:0;right:0;bottom:0;z-index:10;
@@ -187,6 +199,7 @@
     #controles{padding:24px 8px 8px}
     #titulo{font-size:13px;padding:10px 12px 22px}
     #volumen-lateral{right:6px}
+    #skip-overlay-btn{bottom:80px;right:15px;padding:10px 16px;font-size:12px;}
   }
 </style>
 </head>
@@ -196,11 +209,15 @@
 
     <video id="video" playsinline preload="metadata" crossorigin="anonymous"></video>
     
-    <!-- Contenedor para iframes externos (YouTube, Drive, Archive) -->
+    <!-- Contenedor para iframes externos -->
     <div id="iframe-container"></div>
 
     <div id="titulo"></div>
+    <div id="descripcion-corta"></div>
     <div id="buffering"></div>
+
+    <!-- Botón flotante de skip (si auto-skip está desactivado) -->
+    <button id="skip-overlay-btn">Saltar introducción</button>
 
     <div id="volumen-lateral">
       <input type="range" id="volumen-slider" min="0" max="1" step="0.01" value="1">
@@ -314,6 +331,11 @@
           <svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>
         </button>
 
+        <!-- Botón Auto-Skip -->
+        <button class="btn-icono" id="btn-auto-skip" title="Saltar intros automáticamente">
+          <svg viewBox="0 0 24 24"><path d="M4 18l8.5-6L4 6v12zm9-12v12l8.5-6L13 6z"/></svg>
+        </button>
+
         <button class="btn-icono" id="btn-fullscreen" title="Pantalla completa (F)">
           <svg viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>
         </button>
@@ -330,12 +352,14 @@
   const video = document.getElementById("video");
   const iframeContainer = document.getElementById("iframe-container");
   const titulo = document.getElementById("titulo");
+  const descripcionCorta = document.getElementById("descripcion-corta");
   const buffering = document.getElementById("buffering");
   const errorOverlay = document.getElementById("error-overlay");
   const errorMsg = document.getElementById("error-msg");
   const errorCodigo = document.getElementById("error-codigo");
   const urlInput = document.getElementById("url-input");
   const fileInput = document.getElementById("file-input");
+  const skipOverlayBtn = document.getElementById("skip-overlay-btn");
 
   const btnPlay = document.getElementById("btn-play");
   const btnAtras = document.getElementById("btn-atras");
@@ -350,6 +374,7 @@
   const btnPip = document.getElementById("btn-pip");
   const btnLlenar = document.getElementById("btn-llenar");
   const btnLoop = document.getElementById("btn-loop");
+  const btnAutoSkip = document.getElementById("btn-auto-skip");
   const btnFullscreen = document.getElementById("btn-fullscreen");
   const btnReintentar = document.getElementById("btn-reintentar");
   const btnResetFiltros = document.getElementById("btn-reset-filtros");
@@ -376,6 +401,8 @@
   const fHue = document.getElementById("f-hue");
 
   const CLAVE = "player_memoria_v1";
+  const CLAVE_AUTO_SKIP = "player_auto_skip";
+  
   let hls = null;
   let calidadActual = 0;
   let calidades = [];
@@ -385,7 +412,13 @@
   let tiempoActual = 0, duracion = 0;
   let arrastrando = false;
   let subsCargados = [];
+  
+  // Variables para Skip
+  let rangosSkip = [];
+  let rangoActivo = null;
+  let autoSkipActivado = localStorage.getItem(CLAVE_AUTO_SKIP) === "true";
 
+  // Formatear segundos a mm:ss
   const fmt = (s) => {
     if (!isFinite(s) || s < 0) s = 0;
     s = Math.floor(s);
@@ -394,6 +427,29 @@
     const seg = s % 60;
     const dos = (n) => String(n).padStart(2, "0");
     return h > 0 ? `${h}:${dos(m)}:${dos(seg)}` : `${dos(m)}:${dos(seg)}`;
+  };
+
+  // Convertir "1:16" a segundos
+  const tiempoASegundos = (str) => {
+    const partes = str.trim().split(":");
+    if (partes.length === 2) return (+partes[0] * 60) + (+partes[1]);
+    if (partes.length === 3) return (+partes[0] * 3600) + (+partes[1] * 60) + (+partes[2]);
+    return 0;
+  };
+
+  // Leer la cadena de skip ("1:16 - 2:00, 5:00 - 5:22")
+  const parsearSkips = (str) => {
+    rangosSkip = [];
+    if (!str) return;
+    const partes = str.split(",");
+    partes.forEach(p => {
+      const rango = p.split("-").map(s => s.trim());
+      if (rango.length === 2) {
+        const inicio = tiempoASegundos(rango[0]);
+        const fin = tiempoASegundos(rango[1]);
+        if (inicio < fin) rangosSkip.push({ inicio, fin });
+      }
+    });
   };
 
   const limpiarNombre = (url) => {
@@ -725,7 +781,6 @@
     video.style.display = "none";
     document.getElementById("controles").style.display = "none";
     iframeContainer.style.display = "block";
-    // Usamos el reproductor embed oficial de Archive.org
     iframeContainer.innerHTML = `<iframe src="https://archive.org/embed/${identifier}" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
     player.classList.remove("idle");
     titulo.textContent = tituloTexto || "Archive.org";
@@ -854,6 +909,57 @@
   btnAtras.onclick = () => { video.currentTime = Math.max(0, video.currentTime - 10); };
   btnAdelante.onclick = () => { video.currentTime = Math.min(video.duration || 0, video.currentTime + 10); };
 
+  // ===== LÓGICA DE AUTO SKIP =====
+  btnAutoSkip.classList.toggle("activo", autoSkipActivado);
+  btnAutoSkip.onclick = () => {
+    autoSkipActivado = !autoSkipActivado;
+    localStorage.setItem(CLAVE_AUTO_SKIP, autoSkipActivado);
+    btnAutoSkip.classList.toggle("activo", autoSkipActivado);
+    
+    // Si lo apagamos y estábamos en un rango, mostrar el botón flotante
+    if (!autoSkipActivado && rangoActivo) {
+      mostrarBotonFlotante(rangoActivo);
+    } else if (autoSkipActivado) {
+      skipOverlayBtn.style.display = "none";
+    }
+  };
+
+  const mostrarBotonFlotante = (rango) => {
+    skipOverlayBtn.textContent = `Saltar ${fmt(rango.inicio)} - ${fmt(rango.fin)}`;
+    skipOverlayBtn.style.display = "block";
+    skipOverlayBtn.onclick = () => {
+      video.currentTime = rango.fin;
+      skipOverlayBtn.style.display = "none";
+      rangoActivo = null;
+    };
+  };
+
+  const chequearSkips = () => {
+    if (!duracion || !rangosSkip.length) return;
+    const t = video.currentTime;
+    
+    // Buscar si estamos dentro de algún rango
+    const encontrado = rangosSkip.find(r => t >= r.inicio && t < r.fin);
+    
+    if (encontrado) {
+      if (!rangoActivo || rangoActivo.inicio !== encontrado.inicio) {
+        rangoActivo = encontrado;
+        if (autoSkipActivado) {
+          video.currentTime = encontrado.fin;
+          rangoActivo = null;
+          skipOverlayBtn.style.display = "none";
+        } else {
+          mostrarBotonFlotante(encontrado);
+        }
+      }
+    } else {
+      if (rangoActivo) {
+        rangoActivo = null;
+        skipOverlayBtn.style.display = "none";
+      }
+    }
+  };
+
   const actualizarProgreso = () => {
     if (!duracion) return;
     const p = (video.currentTime / duracion) * 100;
@@ -864,6 +970,7 @@
       progresoBuffer.style.width = (fin / duracion) * 100 + "%";
     }
     tiempo.textContent = `${fmt(video.currentTime)} / ${fmt(duracion)}`;
+    chequearSkips();
   };
 
   const setTiempoDesdeEvento = (clientX) => {
@@ -1110,9 +1217,15 @@
   const params = new URLSearchParams(window.location.search);
   const urlParam = params.get("url");
   const tituloParam = params.get("titulo");
+  const skipParam = params.get("skip");
+  const descParam = params.get("desc");
+
   if (urlParam) {
     urlInput.value = urlParam;
     if (tituloParam) titulo.textContent = tituloParam;
+    if (descParam) descripcionCorta.textContent = descParam;
+    if (skipParam) parsearSkips(skipParam);
+    
     setTimeout(() => document.getElementById("btn-cargar-url").click(), 100);
   }
 })();
