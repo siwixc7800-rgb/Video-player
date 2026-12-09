@@ -743,18 +743,16 @@
     restaurarVideoNormal();
     const id = extraerYouTubeId(url);
     if (!id) { mostrarError("No se pudo extraer el ID de YouTube", ""); return; }
-    esYT = true;
     video.style.display = "none";
+    document.getElementById("controles").style.display = "none";
     iframeContainer.style.display = "block";
-    iframeContainer.innerHTML = `<div id="yt-player-div"></div>`;
-    document.getElementById("yt-player-div").style.width = "100%";
-    document.getElementById("yt-player-div").style.height = "100%";
-    
+    iframeContainer.innerHTML = `<iframe src="https://www.youtube.com/embed/${id}?autoplay=1&rel=0" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>`;
     player.classList.remove("idle");
     titulo.textContent = tituloTexto || "YouTube";
     buffering.classList.remove("visible");
     ultimaFuente = { src: url, nombre: titulo.textContent, tipo: "youtube" };
     calidades = []; construirMenuCalidad();
+  };
 
     const initYT = () => {
       ytPlayer = new YT.Player('yt-player-div', {
