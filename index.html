@@ -101,17 +101,6 @@
   #buffering.visible{display:block}
   @keyframes spin{to{transform:translate(-50%,-50%) rotate(360deg)}}
 
-  /* Botón flotante de Skip */
-  #skip-overlay-btn {
-    position: absolute; bottom: 100px; right: 30px;
-    background: rgba(0,0,0,.8); border: 1px solid rgba(255,255,255,.3);
-    color: #fff; padding: 12px 24px; border-radius: 8px;
-    font-size: 14px; font-weight: 700; cursor: pointer;
-    display: none; z-index: 12; box-shadow: var(--sombra);
-    transition: background .2s, transform .2s;
-  }
-  #skip-overlay-btn:hover { background: var(--rojo); transform: scale(1.05); }
-
   #controles{
     position:absolute;left:0;right:0;bottom:0;z-index:10;
     padding:30px 14px 12px;
@@ -199,7 +188,6 @@
     #controles{padding:24px 8px 8px}
     #titulo{font-size:13px;padding:10px 12px 22px}
     #volumen-lateral{right:6px}
-    #skip-overlay-btn{bottom:80px;right:15px;padding:10px 16px;font-size:12px;}
   }
 </style>
 </head>
@@ -209,15 +197,11 @@
 
     <video id="video" playsinline preload="metadata" crossorigin="anonymous"></video>
     
-    <!-- Contenedor para iframes externos -->
     <div id="iframe-container"></div>
 
     <div id="titulo"></div>
     <div id="descripcion-corta"></div>
     <div id="buffering"></div>
-
-    <!-- Botón flotante de skip (si auto-skip está desactivado) -->
-    <button id="skip-overlay-btn">Saltar introducción</button>
 
     <div id="volumen-lateral">
       <input type="range" id="volumen-slider" min="0" max="1" step="0.01" value="1">
@@ -226,7 +210,7 @@
     <div id="idle-overlay">
       <h2>Reproductor listo</h2>
       <div class="fila">
-        <input id="url-input" type="url" placeholder="Pega la URL del video (.mp4, .m3u8, Drive, TeraBox, YouTube, Archive.org...)" autocomplete="off">
+        <input id="url-input" type="url" placeholder="Pega la URL del video (.mp4, .m3u8, Drive, YouTube, Archive...)" autocomplete="off">
         <button class="btn-rojo" id="btn-cargar-url">Reproducir URL</button>
       </div>
       <div class="fila">
@@ -331,11 +315,6 @@
           <svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>
         </button>
 
-        <!-- Botón Auto-Skip -->
-        <button class="btn-icono" id="btn-auto-skip" title="Saltar intros automáticamente">
-          <svg viewBox="0 0 24 24"><path d="M4 18l8.5-6L4 6v12zm9-12v12l8.5-6L13 6z"/></svg>
-        </button>
-
         <button class="btn-icono" id="btn-fullscreen" title="Pantalla completa (F)">
           <svg viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>
         </button>
@@ -359,7 +338,6 @@
   const errorCodigo = document.getElementById("error-codigo");
   const urlInput = document.getElementById("url-input");
   const fileInput = document.getElementById("file-input");
-  const skipOverlayBtn = document.getElementById("skip-overlay-btn");
 
   const btnPlay = document.getElementById("btn-play");
   const btnAtras = document.getElementById("btn-atras");
@@ -374,7 +352,6 @@
   const btnPip = document.getElementById("btn-pip");
   const btnLlenar = document.getElementById("btn-llenar");
   const btnLoop = document.getElementById("btn-loop");
-  const btnAutoSkip = document.getElementById("btn-auto-skip");
   const btnFullscreen = document.getElementById("btn-fullscreen");
   const btnReintentar = document.getElementById("btn-reintentar");
   const btnResetFiltros = document.getElementById("btn-reset-filtros");
@@ -401,8 +378,6 @@
   const fHue = document.getElementById("f-hue");
 
   const CLAVE = "player_memoria_v1";
-  const CLAVE_AUTO_SKIP = "player_auto_skip";
-  
   let hls = null;
   let calidadActual = 0;
   let calidades = [];
@@ -412,13 +387,12 @@
   let tiempoActual = 0, duracion = 0;
   let arrastrando = false;
   let subsCargados = [];
-  
-  // Variables para Skip
-  let rangosSkip = [];
-  let rangoActivo = null;
-  let autoSkipActivado = localStorage.getItem(CLAVE_AUTO_SKIP) === "true";
 
-  // Formatear segundos a mm:ss
+  let rangosSkip = [];
+  let ytPlayer = null;
+  let ytInterval = null;
+  let esYT = false;
+
   const fmt = (s) => {
     if (!isFinite(s) || s < 0) s = 0;
     s = Math.floor(s);
@@ -429,7 +403,6 @@
     return h > 0 ? `${h}:${dos(m)}:${dos(seg)}` : `${dos(m)}:${dos(seg)}`;
   };
 
-  // Convertir "1:16" a segundos
   const tiempoASegundos = (str) => {
     const partes = str.trim().split(":");
     if (partes.length === 2) return (+partes[0] * 60) + (+partes[1]);
@@ -437,7 +410,6 @@
     return 0;
   };
 
-  // Leer la cadena de skip ("1:16 - 2:00, 5:00 - 5:22")
   const parsearSkips = (str) => {
     rangosSkip = [];
     if (!str) return;
@@ -562,9 +534,10 @@
     velocidades.forEach(v => {
       const b = document.createElement("button");
       b.textContent = v === 1 ? "Normal (1x)" : `${v}x`;
-      if (Math.abs(video.playbackRate - v) < 0.01) b.classList.add("sel");
+      if (!esYT && Math.abs(video.playbackRate - v) < 0.01) b.classList.add("sel");
       b.onclick = () => {
-        video.playbackRate = v;
+        if (esYT && ytPlayer) ytPlayer.setPlaybackRate(v);
+        else video.playbackRate = v;
         construirMenuVelocidad();
         cerrarMenus();
         guardarMemoria();
@@ -575,6 +548,10 @@
 
   const construirMenuAudio = () => {
     menuAudio.innerHTML = "";
+    if (esYT) {
+      menuAudio.innerHTML = '<div class="etiqueta">YouTube no permite cambiar de pista</div>';
+      return;
+    }
     const tracks = video.audioTracks;
     if (tracks && tracks.length > 0) {
       for (let i = 0; i < tracks.length; i++) {
@@ -742,6 +719,9 @@
     document.getElementById("controles").style.display = "";
     iframeContainer.style.display = "none";
     iframeContainer.innerHTML = "";
+    if (ytInterval) clearInterval(ytInterval);
+    if (ytPlayer) { try { ytPlayer.destroy(); } catch(e){} ytPlayer = null; }
+    esYT = false;
   };
 
   const cargarDrive = (url, tituloTexto) => {
@@ -763,15 +743,66 @@
     restaurarVideoNormal();
     const id = extraerYouTubeId(url);
     if (!id) { mostrarError("No se pudo extraer el ID de YouTube", ""); return; }
+    esYT = true;
     video.style.display = "none";
-    document.getElementById("controles").style.display = "none";
     iframeContainer.style.display = "block";
-    iframeContainer.innerHTML = `<iframe src="https://www.youtube.com/embed/${id}?autoplay=1&rel=0" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>`;
+    iframeContainer.innerHTML = `<div id="yt-player-div"></div>`;
+    document.getElementById("yt-player-div").style.width = "100%";
+    document.getElementById("yt-player-div").style.height = "100%";
+    
     player.classList.remove("idle");
     titulo.textContent = tituloTexto || "YouTube";
     buffering.classList.remove("visible");
     ultimaFuente = { src: url, nombre: titulo.textContent, tipo: "youtube" };
     calidades = []; construirMenuCalidad();
+
+    const initYT = () => {
+      ytPlayer = new YT.Player('yt-player-div', {
+        videoId: id,
+        playerVars: {
+          autoplay: 1,
+          controls: 1,
+          rel: 0,
+          showinfo: 0,
+          iv_load_policy: 3
+        },
+        events: {
+          'onReady': (event) => {
+            event.target.playVideo();
+            duracion = event.target.getDuration();
+            ytInterval = setInterval(() => {
+              if (ytPlayer && typeof ytPlayer.getCurrentTime === 'function') {
+                const t = ytPlayer.getCurrentTime();
+                tiempoActual = t;
+                if (duracion === 0) duracion = ytPlayer.getDuration();
+                const p = (t / duracion) * 100;
+                progresoFill.style.width = p + "%";
+                progresoThumb.style.left = p + "%";
+                tiempo.textContent = `${fmt(t)} / ${fmt(duracion)}`;
+                
+                // SKIP AUTOMÁTICO YOUTUBE
+                if (rangosSkip.length) {
+                  const encontrado = rangosSkip.find(r => t >= r.inicio && t < r.fin);
+                  if (encontrado) {
+                    ytPlayer.seekTo(encontrado.fin, true);
+                  }
+                }
+              }
+            }, 500);
+          },
+          'onStateChange': (event) => {
+            if (event.data === 1) btnPlay.innerHTML = iconoPausa;
+            else if (event.data === 2 || event.data === 0) btnPlay.innerHTML = iconoPlay;
+          }
+        }
+      });
+    };
+
+    if (window.YT && window.YT.Player) {
+      initYT();
+    } else {
+      window.onYouTubeIframeAPIReady = initYT;
+    }
   };
 
   const cargarArchive = (url, tituloTexto) => {
@@ -798,19 +829,14 @@
       const api = `https://terabox-worker.robinkumarshakya103.workers.dev/api?url=${encodeURIComponent(url)}`;
       const res = await fetch(api);
       const data = await res.json();
-      if (!data.success || !data.files || !data.files.length) {
-        throw new Error(data.error || "No se pudo extraer el enlace");
-      }
+      if (!data.success || !data.files || !data.files.length) throw new Error(data.error || "No se pudo extraer el enlace");
       const file = data.files[0];
       const src = file.streaming_url || file.download_url;
       if (!src) throw new Error("El archivo no tiene enlace reproducible");
       ultimaFuente = { src, nombre: file.file_name || "TeraBox Video" };
       titulo.textContent = ultimaFuente.nombre;
       video.src = src;
-      video.addEventListener("loadedmetadata", () => {
-        buffering.classList.remove("visible");
-        video.play().catch(() => {});
-      }, { once: true });
+      video.addEventListener("loadedmetadata", () => { buffering.classList.remove("visible"); video.play().catch(() => {}); }, { once: true });
     } catch (e) {
       mostrarError("Error al cargar TeraBox: " + e.message, "");
     }
@@ -901,66 +927,29 @@
   const iconoVol = '<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.8-1-3.3-2.5-4v8c1.5-.7 2.5-2.2 2.5-4zM14 3.2v2.1c2.9.9 5 3.5 5 6.7s-2.1 5.8-5 6.7v2.1c4-1 7-4.6 7-8.8s-3-7.8-7-8.8z"/></svg>';
   const iconoMute = '<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.6 3l2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4-2.7-2.7z"/></svg>';
 
-  const actualizarBotonPlay = () => { btnPlay.innerHTML = video.paused ? iconoPlay : iconoPausa; };
-  btnPlay.onclick = () => { video.paused ? video.play().catch(()=>{}) : video.pause(); };
+  const actualizarBotonPlay = () => { if(!esYT) btnPlay.innerHTML = video.paused ? iconoPlay : iconoPausa; };
+  btnPlay.onclick = () => {
+    if (esYT && ytPlayer) {
+      const state = ytPlayer.getPlayerState();
+      if (state === 1) ytPlayer.pauseVideo(); else ytPlayer.playVideo();
+    } else {
+      video.paused ? video.play().catch(()=>{}) : video.pause();
+    }
+  };
   video.addEventListener("play", actualizarBotonPlay);
   video.addEventListener("pause", actualizarBotonPlay);
 
-  btnAtras.onclick = () => { video.currentTime = Math.max(0, video.currentTime - 10); };
-  btnAdelante.onclick = () => { video.currentTime = Math.min(video.duration || 0, video.currentTime + 10); };
-
-  // ===== LÓGICA DE AUTO SKIP =====
-  btnAutoSkip.classList.toggle("activo", autoSkipActivado);
-  btnAutoSkip.onclick = () => {
-    autoSkipActivado = !autoSkipActivado;
-    localStorage.setItem(CLAVE_AUTO_SKIP, autoSkipActivado);
-    btnAutoSkip.classList.toggle("activo", autoSkipActivado);
-    
-    // Si lo apagamos y estábamos en un rango, mostrar el botón flotante
-    if (!autoSkipActivado && rangoActivo) {
-      mostrarBotonFlotante(rangoActivo);
-    } else if (autoSkipActivado) {
-      skipOverlayBtn.style.display = "none";
-    }
+  btnAtras.onclick = () => {
+    if (esYT && ytPlayer) ytPlayer.seekTo(Math.max(0, ytPlayer.getCurrentTime() - 10), true);
+    else video.currentTime = Math.max(0, video.currentTime - 10);
   };
-
-  const mostrarBotonFlotante = (rango) => {
-    skipOverlayBtn.textContent = `Saltar ${fmt(rango.inicio)} - ${fmt(rango.fin)}`;
-    skipOverlayBtn.style.display = "block";
-    skipOverlayBtn.onclick = () => {
-      video.currentTime = rango.fin;
-      skipOverlayBtn.style.display = "none";
-      rangoActivo = null;
-    };
-  };
-
-  const chequearSkips = () => {
-    if (!duracion || !rangosSkip.length) return;
-    const t = video.currentTime;
-    
-    // Buscar si estamos dentro de algún rango
-    const encontrado = rangosSkip.find(r => t >= r.inicio && t < r.fin);
-    
-    if (encontrado) {
-      if (!rangoActivo || rangoActivo.inicio !== encontrado.inicio) {
-        rangoActivo = encontrado;
-        if (autoSkipActivado) {
-          video.currentTime = encontrado.fin;
-          rangoActivo = null;
-          skipOverlayBtn.style.display = "none";
-        } else {
-          mostrarBotonFlotante(encontrado);
-        }
-      }
-    } else {
-      if (rangoActivo) {
-        rangoActivo = null;
-        skipOverlayBtn.style.display = "none";
-      }
-    }
+  btnAdelante.onclick = () => {
+    if (esYT && ytPlayer) ytPlayer.seekTo(Math.min(duracion, ytPlayer.getCurrentTime() + 10), true);
+    else video.currentTime = Math.min(video.duration || 0, video.currentTime + 10);
   };
 
   const actualizarProgreso = () => {
+    if (esYT) return;
     if (!duracion) return;
     const p = (video.currentTime / duracion) * 100;
     progresoFill.style.width = p + "%";
@@ -970,17 +959,25 @@
       progresoBuffer.style.width = (fin / duracion) * 100 + "%";
     }
     tiempo.textContent = `${fmt(video.currentTime)} / ${fmt(duracion)}`;
-    chequearSkips();
+
+    // SKIP AUTOMÁTICO NATIVO
+    if (rangosSkip.length) {
+      const encontrado = rangosSkip.find(r => video.currentTime >= r.inicio && video.currentTime < r.fin);
+      if (encontrado) {
+        video.currentTime = encontrado.fin;
+      }
+    }
   };
 
   const setTiempoDesdeEvento = (clientX) => {
     const r = progresoBg.getBoundingClientRect();
     const p = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
-    video.currentTime = p * duracion;
+    if (esYT && ytPlayer) ytPlayer.seekTo(p * duracion, true);
+    else video.currentTime = p * duracion;
   };
 
   progresoWrap.addEventListener("pointerdown", (e) => {
-    if (!duracion) return;
+    if (!duracion && !esYT) return;
     arrastrando = true;
     progresoWrap.setPointerCapture(e.pointerId);
     setTiempoDesdeEvento(e.clientX);
@@ -1004,46 +1001,54 @@
   video.addEventListener("seeked", () => { if (video.readyState >= 2) buffering.classList.remove("visible"); });
 
   volumenSlider.oninput = () => {
-    video.volume = +volumenSlider.value;
-    video.muted = video.volume === 0;
+    if (esYT && ytPlayer) {
+      ytPlayer.setVolume(+volumenSlider.value * 100);
+      ytPlayer.unMute();
+    } else {
+      video.volume = +volumenSlider.value;
+      video.muted = video.volume === 0;
+    }
     actualizarBotonMute();
     guardarMemoria();
   };
   const actualizarBotonMute = () => {
-    btnMute.innerHTML = (video.muted || video.volume === 0) ? iconoMute : iconoVol;
-    btnMute.classList.toggle("activo", video.muted || video.volume === 0);
+    if (esYT && ytPlayer) {
+      btnMute.innerHTML = ytPlayer.isMuted() ? iconoMute : iconoVol;
+      btnMute.classList.toggle("activo", ytPlayer.isMuted());
+    } else {
+      btnMute.innerHTML = (video.muted || video.volume === 0) ? iconoMute : iconoVol;
+      btnMute.classList.toggle("activo", video.muted || video.volume === 0);
+    }
   };
   btnMute.onclick = () => {
-    video.muted = !video.muted;
-    if (!video.muted && video.volume === 0) { video.volume = 1; volumenSlider.value = 1; }
+    if (esYT && ytPlayer) {
+      if (ytPlayer.isMuted()) ytPlayer.unMute(); else ytPlayer.mute();
+    } else {
+      video.muted = !video.muted;
+      if (!video.muted && video.volume === 0) { video.volume = 1; volumenSlider.value = 1; }
+    }
     actualizarBotonMute();
     guardarMemoria();
   };
   video.addEventListener("volumechange", () => {
-    volumenSlider.value = video.muted ? 0 : video.volume;
-    actualizarBotonMute();
+    if(!esYT) { volumenSlider.value = video.muted ? 0 : video.volume; actualizarBotonMute(); }
   });
 
   let lleno = false;
-  const toggleLlenar = () => {
-    lleno = !lleno;
-    video.classList.toggle("llenar", lleno);
-    btnLlenar.classList.toggle("activo", lleno);
-  };
+  const toggleLlenar = () => { lleno = !lleno; video.classList.toggle("llenar", lleno); btnLlenar.classList.toggle("activo", lleno); };
   btnLlenar.onclick = toggleLlenar;
 
   btnLoop.onclick = () => {
-    video.loop = !video.loop;
-    btnLoop.classList.toggle("activo", video.loop);
-    guardarMemoria();
+    if (esYT && ytPlayer) { if (ytPlayer.getLoop) ytPlayer.setLoop(!ytPlayer.getLoop()); btnLoop.classList.toggle("activo"); }
+    else { video.loop = !video.loop; btnLoop.classList.toggle("activo", video.loop); guardarMemoria(); }
   };
 
   btnCaptura.onclick = () => {
+    if (esYT) return alert("No se puede capturar en YouTube.");
     if (!video.videoWidth || !video.videoHeight) return;
     try {
       const c = document.createElement("canvas");
-      c.width = video.videoWidth;
-      c.height = video.videoHeight;
+      c.width = video.videoWidth; c.height = video.videoHeight;
       const ctx = c.getContext("2d");
       ctx.drawImage(video, 0, 0, c.width, c.height);
       c.toBlob((blob) => {
@@ -1055,12 +1060,11 @@
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 4000);
       }, "image/png");
-    } catch {
-      alert("No se pudo capturar (posible restricción CORS del video).");
-    }
+    } catch { alert("No se pudo capturar."); }
   };
 
   btnPip.onclick = async () => {
+    if (esYT) return alert("PiP nativo no disponible aquí.");
     try {
       if (document.pictureInPictureElement) await document.exitPictureInPicture();
       else if (document.pictureInPictureEnabled) await video.requestPictureInPicture();
@@ -1068,11 +1072,8 @@
   };
 
   const toggleFullscreen = () => {
-    if (!document.fullscreenElement) {
-      (player.requestFullscreen || player.webkitRequestFullscreen || player.msRequestFullscreen)?.call(player);
-    } else {
-      (document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen)?.call(document);
-    }
+    if (!document.fullscreenElement) (player.requestFullscreen || player.webkitRequestFullscreen || player.msRequestFullscreen)?.call(player);
+    else (document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen)?.call(document);
   };
   btnFullscreen.onclick = toggleFullscreen;
 
@@ -1083,7 +1084,7 @@
     controlesEl.style.opacity = "1";
     clearTimeout(ocultarTimeout);
     ocultarTimeout = setTimeout(() => {
-      if (!video.paused) {
+      if ((!esYT && !video.paused) || (esYT && ytPlayer && ytPlayer.getPlayerState() === 1)) {
         controlesEl.style.opacity = "0";
         player.style.cursor = "none";
       }
@@ -1096,10 +1097,7 @@
   let clickTimeout = null;
   video.addEventListener("click", () => {
     if (clickTimeout) { clearTimeout(clickTimeout); clickTimeout = null; return; }
-    clickTimeout = setTimeout(() => {
-      clickTimeout = null;
-      video.paused ? video.play().catch(()=>{}) : video.pause();
-    }, 220);
+    clickTimeout = setTimeout(() => { clickTimeout = null; video.paused ? video.play().catch(()=>{}) : video.pause(); }, 220);
   });
   video.addEventListener("dblclick", toggleFullscreen);
 
@@ -1109,21 +1107,23 @@
     if (tag === "input" || tag === "textarea" || e.target.isContentEditable) return;
 
     switch (e.code) {
-      case "Space": e.preventDefault(); video.paused ? video.play().catch(()=>{}) : video.pause(); break;
-      case "ArrowLeft": e.preventDefault(); video.currentTime = Math.max(0, video.currentTime - 10); break;
-      case "ArrowRight": e.preventDefault(); video.currentTime = Math.min(video.duration || 0, video.currentTime + 10); break;
-      case "ArrowUp":
-        e.preventDefault();
-        video.volume = Math.min(1, video.volume + 0.1);
-        volumenLateral.classList.add("mostrar");
-        setTimeout(() => volumenLateral.classList.remove("mostrar"), 1200);
+      case "Space": 
+        e.preventDefault(); 
+        if (esYT && ytPlayer) { if(ytPlayer.getPlayerState() === 1) ytPlayer.pauseVideo(); else ytPlayer.playVideo(); }
+        else video.paused ? video.play().catch(()=>{}) : video.pause(); 
         break;
-      case "ArrowDown":
-        e.preventDefault();
-        video.volume = Math.max(0, video.volume - 0.1);
-        volumenLateral.classList.add("mostrar");
-        setTimeout(() => volumenLateral.classList.remove("mostrar"), 1200);
+      case "ArrowLeft": 
+        e.preventDefault(); 
+        if(esYT && ytPlayer) ytPlayer.seekTo(Math.max(0, ytPlayer.getCurrentTime() - 10), true);
+        else video.currentTime = Math.max(0, video.currentTime - 10); 
         break;
+      case "ArrowRight": 
+        e.preventDefault(); 
+        if(esYT && ytPlayer) ytPlayer.seekTo(Math.min(duracion, ytPlayer.getCurrentTime() + 10), true);
+        else video.currentTime = Math.min(video.duration || 0, video.currentTime + 10); 
+        break;
+      case "ArrowUp": e.preventDefault(); if(esYT && ytPlayer) ytPlayer.setVolume(Math.min(100, ytPlayer.getVolume() + 10)); else video.volume = Math.min(1, video.volume + 0.1); break;
+      case "ArrowDown": e.preventDefault(); if(esYT && ytPlayer) ytPlayer.setVolume(Math.max(0, ytPlayer.getVolume() - 10)); else video.volume = Math.max(0, video.volume - 0.1); break;
       case "KeyF": e.preventDefault(); toggleFullscreen(); break;
       case "KeyY": e.preventDefault(); toggleLlenar(); break;
       case "KeyM": e.preventDefault(); btnMute.click(); break;
@@ -1133,7 +1133,6 @@
   document.getElementById("btn-cargar-url").onclick = () => {
     const url = urlInput.value.trim();
     if (!url) return;
-
     restaurarVideoNormal();
 
     if (esDrive(url)) { cargarDrive(url, "Google Drive"); return; }
@@ -1141,6 +1140,23 @@
     if (esYouTube(url)) { cargarYouTube(url, "YouTube"); return; }
     if (esArchive(url)) { cargarArchive(url, "Archive.org"); return; }
 
+    // SI NO ES NINGUNO DE LOS ANTERIORES, INTENTAR CARGARLO EN IFRAME (Compatible con webs que lo permitan)
+    const esDirecto = /\.(mp4|webm|ogg|m3u8)(\?|$)/i.test(url);
+    if (!esDirecto) {
+      // Intentar cargar en iframe
+      video.style.display = "none";
+      document.getElementById("controles").style.display = "none";
+      iframeContainer.style.display = "block";
+      iframeContainer.innerHTML = `<iframe src="${url}" allow="autoplay; fullscreen" allowfullscreen></iframe>`;
+      player.classList.remove("idle");
+      titulo.textContent = "Reproductor Externo";
+      buffering.classList.remove("visible");
+      ultimaFuente = { src: url, nombre: titulo.textContent, tipo: "iframe" };
+      calidades = []; construirMenuCalidad();
+      return;
+    }
+
+    // Si es video directo, usar el reproductor nativo
     const label = inferirCalidad(url);
     calidades = [{ src: url, label, res: 0 }];
     calidadActual = 0;
@@ -1160,9 +1176,7 @@
     cargarFuente(url, { autoplay: true, titulo: nombre });
   };
 
-  urlInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") document.getElementById("btn-cargar-url").click();
-  });
+  urlInput.addEventListener("keydown", (e) => { if (e.key === "Enter") document.getElementById("btn-cargar-url").click(); });
 
   const inferirCalidad = (url) => {
     const m = url.match(/[-_ ](\d{3,4})p?/i);
@@ -1179,23 +1193,14 @@
       cargarFuente(calidades[calidadActual].src, { autoplay, titulo: t || limpiarNombre(calidades[calidadActual].src) });
     },
     detener: () => {
-      limpiarHls();
-      video.pause();
-      video.removeAttribute("src");
-      video.load();
-      restaurarVideoNormal();
-      player.classList.add("idle");
-      titulo.textContent = "";
+      limpiarHls(); video.pause(); video.removeAttribute("src"); video.load();
+      restaurarVideoNormal(); player.classList.add("idle"); titulo.textContent = "";
     },
     video
   };
 
-  cargarMemoria();
-  actualizarBotonMute();
-  actualizarBotonPlay();
-  construirMenuVelocidad();
-  construirMenuCalidad();
-  construirMenuAudio();
+  cargarMemoria(); actualizarBotonMute(); actualizarBotonPlay();
+  construirMenuVelocidad(); construirMenuCalidad(); construirMenuAudio();
   mostrarControles();
 
   video.addEventListener("loadedmetadata", () => {
@@ -1225,7 +1230,6 @@
     if (tituloParam) titulo.textContent = tituloParam;
     if (descParam) descripcionCorta.textContent = descParam;
     if (skipParam) parsearSkips(skipParam);
-    
     setTimeout(() => document.getElementById("btn-cargar-url").click(), 100);
   }
 })();
